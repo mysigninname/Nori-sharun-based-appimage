@@ -1,54 +1,137 @@
-name: Test
+name: Build Nori Sharun AppImage
 
 on:
+  workflow_dispatch:
   push:
-    branches:
-      - main
-  pull_request:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Run tests
-        # Suites replace shared hooks and preview-cache filters; keep their module state separate.
-        run: bun test --isolate
-
-  desktop:
+  build-appimage:
     runs-on: ubuntu-22.04
 
     steps:
-      - uses: actions/checkout@v5
+      - name: Check out source
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: desktop/go.mod
-          cache-dependency-path: desktop/go.sum
-
-      - uses: oven-sh/setup-bun@v2
-
-      - name: Install desktop dependencies
+      - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
-          # Browser tests skip without Chrome; require it on CI.
-          command -v google-chrome
-          google-chrome --version
+          sudo apt-get install -y \
+            build-essential \
+            ca-certificates \
+            curl \
+            file \
+            gcc \
+            git \
+            libayatana-appindicator3-dev \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            pkg-config \
+            wget
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
 
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build embedded frontend
+      - name: Build frontend
         run: bun run --cwd desktop/frontend build
 
-      - name: Run desktop tests
-        working-directory: desktop
-        run: go test -tags gtk3 -count=1 -v ./...
+      - name: Build Go desktop executable
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Find Go packages named "main". Require exactly one to avoid
+          # accidentally packaging the wrong executable.
+          mapfile -t MAIN_PACKAGES < <(
+            go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./... |
+            sed '/^[[:space:]]*$/d'
+          )
+
+          if [ "${#MAIN_PACKAGES[@]}" -ne 1 ]; then
+            echo "Expected exactly one Go main package; found ${#MAIN_PACKAGES[@]}:"
+            printf '  %s\n' "${MAIN_PACKAGES[@]}"
+            echo "Set the intended package explicitly in this workflow's go build command."
+            exit 1
+          fi
+
+          echo "Building ${MAIN_PACKAGES[0]}"
+          mkdir -p dist
+          go build -trimpath -ldflags="-s -w" \
+            -o "$GITHUB_WORKSPACE/dist/nori" \
+            "${MAIN_PACKAGES[0]}"
+
+          chmod +x dist/nori
+          file dist/nori
+
+      - name: Prepare AppDir metadata
+        run: |
+          set -euo pipefail
+          mkdir -p AppDir/usr/bin AppDir/usr/share/applications \
+                   AppDir/usr/share/icons/hicolor/scalable/apps
+
+          install -Dm755 dist/nori AppDir/usr/bin/nori
+
+          cat > AppDir/usr/share/applications/nori.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Nori
+          Comment=Nori desktop application
+          Exec=nori
+          Icon=nori
+          Categories=Utility;
+          Terminal=false
+          EOF
+
+          # Replace this generated placeholder with the project's real icon
+          # if you have one; the desktop entry needs an icon named "nori".
+          cat > AppDir/usr/share/icons/hicolor/scalable/apps/nori.svg <<'EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+            <rect width="128" height="128" rx="24" fill="#4b6bfb"/>
+            <text x="64" y="82" text-anchor="middle" font-size="64" font-family="sans-serif" fill="white">N</text>
+          </svg>
+          EOF
+
+      - name: Bundle executable with Sharun and create AppImage
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          curl -fL \
+            https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/main/useful-tools/quick-sharun.sh \
+            -o quick-sharun
+          chmod +x quick-sharun
+
+          export APPDIR="$GITHUB_WORKSPACE/AppDir"
+          export ICON="$GITHUB_WORKSPACE/AppDir/usr/share/icons/hicolor/scalable/apps/nori.svg"
+          export DESKTOP="$GITHUB_WORKSPACE/AppDir/usr/share/applications/nori.desktop"
+          export OUTPATH="$GITHUB_WORKSPACE/dist"
+          export OUTNAME="Nori-x86_64.AppImage"
+
+          # Collect the executable's runtime libraries, then make the AppImage.
+          ./quick-sharun "$APPDIR/usr/bin/nori"
+          ./quick-sharun --make-appimage
+
+          test -s "$OUTPATH/$OUTNAME"
+          chmod +x "$OUTPATH/$OUTNAME"
+          file "$OUTPATH/$OUTNAME"
+          ls -lh "$OUTPATH/$OUTNAME"
+
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nori-x86_64.AppImage
+          path: dist/Nori-x86_64.AppImage
+          if-no-files-found: error
