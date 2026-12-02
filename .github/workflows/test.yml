@@ -36,8 +36,9 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.26.3"
           cache: true
+          cache-dependency-path: desktop/go.sum
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -49,12 +50,16 @@ jobs:
         run: bun run --cwd desktop/frontend build
 
       - name: Build Go desktop executable
+        working-directory: desktop
         shell: bash
         run: |
           set -euo pipefail
 
-          # Find Go packages named "main". Require exactly one to avoid
-          # accidentally packaging the wrong executable.
+          if [ ! -f go.mod ]; then
+            echo "Expected desktop/go.mod. Check the Go module location."
+            exit 1
+          fi
+
           mapfile -t MAIN_PACKAGES < <(
             go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./... |
             sed '/^[[:space:]]*$/d'
@@ -63,23 +68,26 @@ jobs:
           if [ "${#MAIN_PACKAGES[@]}" -ne 1 ]; then
             echo "Expected exactly one Go main package; found ${#MAIN_PACKAGES[@]}:"
             printf '  %s\n' "${MAIN_PACKAGES[@]}"
-            echo "Set the intended package explicitly in this workflow's go build command."
+            echo "Edit this step to specify the intended main package."
             exit 1
           fi
 
           echo "Building ${MAIN_PACKAGES[0]}"
-          mkdir -p dist
+          mkdir -p "$GITHUB_WORKSPACE/dist"
           go build -trimpath -ldflags="-s -w" \
             -o "$GITHUB_WORKSPACE/dist/nori" \
             "${MAIN_PACKAGES[0]}"
 
-          chmod +x dist/nori
-          file dist/nori
+          chmod +x "$GITHUB_WORKSPACE/dist/nori"
+          file "$GITHUB_WORKSPACE/dist/nori"
 
-      - name: Prepare AppDir metadata
+      - name: Prepare AppDir
+        shell: bash
         run: |
           set -euo pipefail
-          mkdir -p AppDir/usr/bin AppDir/usr/share/applications \
+
+          mkdir -p AppDir/usr/bin \
+                   AppDir/usr/share/applications \
                    AppDir/usr/share/icons/hicolor/scalable/apps
 
           install -Dm755 dist/nori AppDir/usr/bin/nori
@@ -95,8 +103,7 @@ jobs:
           Terminal=false
           EOF
 
-          # Replace this generated placeholder with the project's real icon
-          # if you have one; the desktop entry needs an icon named "nori".
+          # Replace this placeholder with Nori's real icon if the repository has one.
           cat > AppDir/usr/share/icons/hicolor/scalable/apps/nori.svg <<'EOF'
           <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
             <rect width="128" height="128" rx="24" fill="#4b6bfb"/>
@@ -104,7 +111,7 @@ jobs:
           </svg>
           EOF
 
-      - name: Bundle executable with Sharun and create AppImage
+      - name: Bundle with Sharun and create AppImage
         shell: bash
         run: |
           set -euo pipefail
@@ -120,7 +127,6 @@ jobs:
           export OUTPATH="$GITHUB_WORKSPACE/dist"
           export OUTNAME="Nori-x86_64.AppImage"
 
-          # Collect the executable's runtime libraries, then make the AppImage.
           ./quick-sharun "$APPDIR/usr/bin/nori"
           ./quick-sharun --make-appimage
 
@@ -129,7 +135,7 @@ jobs:
           file "$OUTPATH/$OUTNAME"
           ls -lh "$OUTPATH/$OUTNAME"
 
-      - name: Upload AppImage artifact
+      - name: Upload AppImage
         uses: actions/upload-artifact@v4
         with:
           name: Nori-x86_64.AppImage
