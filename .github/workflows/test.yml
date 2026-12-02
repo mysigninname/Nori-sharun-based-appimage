@@ -7,7 +7,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-appimage:
@@ -53,10 +53,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          test -f go.mod || {
-            echo "desktop/go.mod was not found."
+          if [ ! -f go.mod ]; then
+            echo "Expected desktop/go.mod. Check the Go module location."
             exit 1
-          }
+          fi
 
           mapfile -t MAIN_PACKAGES < <(
             go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./... |
@@ -100,7 +100,7 @@ jobs:
           Terminal=false
           EOF
 
-          # Placeholder icon; replace with the real project icon if available.
+          # Placeholder icon; replace it with the project's real icon if available.
           cat > AppDir/usr/share/icons/hicolor/scalable/apps/nori.svg <<'EOF'
           <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
             <rect width="128" height="128" rx="24" fill="#4b6bfb"/>
@@ -123,8 +123,8 @@ jobs:
           export OUTPATH="$GITHUB_WORKSPACE/dist"
           export OUTNAME="Nori-x86_64.AppImage"
 
-          # Sharun aborts on libgallium -> libLLVM by default.
-          # This permits the larger bundle; see the caveat below.
+          # Allows Sharun to continue when it detects libgallium linking to LLVM.
+          # This can increase the AppImage size.
           export I_WANT_FAT_APPIMAGE=1
 
           ./quick-sharun "$GITHUB_WORKSPACE/AppDir/usr/bin/nori"
@@ -135,9 +135,17 @@ jobs:
           file "$OUTPATH/$OUTNAME"
           ls -lh "$OUTPATH/$OUTNAME"
 
-      - name: Upload AppImage artifact
+      - name: Upload AppImage as workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: Nori-x86_64.AppImage
           path: dist/Nori-x86_64.AppImage
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/Nori-x86_64.AppImage
+          generate_release_notes: true
+          fail_on_unmatched_files: true
