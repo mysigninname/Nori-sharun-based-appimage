@@ -100,7 +100,7 @@ jobs:
           Terminal=false
           EOF
 
-          # Placeholder icon; replace with your project's real icon if available.
+          # Placeholder icon; replace with the real project icon if available.
           cat > AppDir/usr/share/icons/hicolor/scalable/apps/nori.svg <<'EOF'
           <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
             <rect width="128" height="128" rx="24" fill="#4b6bfb"/>
@@ -122,6 +122,10 @@ jobs:
           export DESKTOP="$GITHUB_WORKSPACE/AppDir/usr/share/applications/nori.desktop"
           export OUTPATH="$GITHUB_WORKSPACE/dist"
           export OUTNAME="Nori-x86_64.AppImage"
+
+          # Sharun aborts on libgallium -> libLLVM by default.
+          # This permits the larger bundle; see the caveat below.
+          export I_WANT_FAT_APPIMAGE=1
 
           ./quick-sharun "$GITHUB_WORKSPACE/AppDir/usr/bin/nori"
           ./quick-sharun --make-appimage
