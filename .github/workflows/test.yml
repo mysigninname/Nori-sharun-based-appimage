@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-appimage:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Check out source
@@ -27,11 +27,9 @@ jobs:
             file \
             gcc \
             git \
-            libayatana-appindicator3-dev \
-            libgtk-3-dev \
-            libwebkit2gtk-4.1-dev \
-            pkg-config \
-            wget
+            libgtk-4-dev \
+            libwebkitgtk-6.0-dev \
+            pkg-config
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -55,10 +53,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ ! -f go.mod ]; then
-            echo "Expected desktop/go.mod. Check the Go module location."
+          test -f go.mod || {
+            echo "desktop/go.mod was not found."
             exit 1
-          fi
+          }
 
           mapfile -t MAIN_PACKAGES < <(
             go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./... |
@@ -68,7 +66,6 @@ jobs:
           if [ "${#MAIN_PACKAGES[@]}" -ne 1 ]; then
             echo "Expected exactly one Go main package; found ${#MAIN_PACKAGES[@]}:"
             printf '  %s\n' "${MAIN_PACKAGES[@]}"
-            echo "Edit this step to specify the intended main package."
             exit 1
           fi
 
@@ -81,7 +78,7 @@ jobs:
           chmod +x "$GITHUB_WORKSPACE/dist/nori"
           file "$GITHUB_WORKSPACE/dist/nori"
 
-      - name: Prepare AppDir
+      - name: Prepare AppDir metadata
         shell: bash
         run: |
           set -euo pipefail
@@ -103,7 +100,7 @@ jobs:
           Terminal=false
           EOF
 
-          # Replace this placeholder with Nori's real icon if the repository has one.
+          # Placeholder icon; replace with your project's real icon if available.
           cat > AppDir/usr/share/icons/hicolor/scalable/apps/nori.svg <<'EOF'
           <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
             <rect width="128" height="128" rx="24" fill="#4b6bfb"/>
@@ -117,17 +114,16 @@ jobs:
           set -euo pipefail
 
           curl -fL \
-            https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/main/useful-tools/quick-sharun.sh \
+            https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/refs/heads/main/useful-tools/quick-sharun.sh \
             -o quick-sharun
           chmod +x quick-sharun
 
-          export APPDIR="$GITHUB_WORKSPACE/AppDir"
           export ICON="$GITHUB_WORKSPACE/AppDir/usr/share/icons/hicolor/scalable/apps/nori.svg"
           export DESKTOP="$GITHUB_WORKSPACE/AppDir/usr/share/applications/nori.desktop"
           export OUTPATH="$GITHUB_WORKSPACE/dist"
           export OUTNAME="Nori-x86_64.AppImage"
 
-          ./quick-sharun "$APPDIR/usr/bin/nori"
+          ./quick-sharun "$GITHUB_WORKSPACE/AppDir/usr/bin/nori"
           ./quick-sharun --make-appimage
 
           test -s "$OUTPATH/$OUTNAME"
@@ -135,7 +131,7 @@ jobs:
           file "$OUTPATH/$OUTNAME"
           ls -lh "$OUTPATH/$OUTNAME"
 
-      - name: Upload AppImage
+      - name: Upload AppImage artifact
         uses: actions/upload-artifact@v4
         with:
           name: Nori-x86_64.AppImage
